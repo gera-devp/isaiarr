@@ -5,7 +5,7 @@ from flask import Flask
 from . import db
 from .config import Config
 
-__version__ = "3.11.0"
+__version__ = "3.11.1"
 REPO_URL = "https://github.com/gera-devp/isaiarr"
 
 

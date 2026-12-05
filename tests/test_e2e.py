@@ -3256,8 +3256,19 @@ def test_ai_retries_and_second_service(env, monkeypatch):
             return _AIResp({"error": {"message": "bad request"}}, 400)
         return _AIResp({"error": {"code": 502, "message": "Upstream provider error"}})
     monkeypatch.setattr(requests, "post", both_fail)
-    with pytest.raises(ai.AIError, match="Both AI services failed. OpenRouter: The AI service failed: Upstream provider error"):
+    with pytest.raises(ai.AIError) as err:
         ai.test()
+    msg = str(err.value)                                     # both reasons, in the order they were asked
+    assert msg.startswith("Both AI services failed. Google Gemini: ") and "bad request" in msg
+    assert msg.endswith(" · OpenRouter: The AI service failed: Upstream provider error")
+
+    # the first service's quota ran out earlier, so the second is asked first: still both reasons, that order
+    monkeypatch.setattr(ai, "_quota_until", {"gemini": ai.time.time() + 600})
+    with pytest.raises(ai.AIError) as err:
+        ai.test()
+    msg = str(err.value)
+    assert msg.startswith("Both AI services failed. OpenRouter: The AI service failed: Upstream provider error · Google Gemini: ")
+    monkeypatch.setattr(ai, "_quota_until", {})
 
     # a cut-off answer from the last service is asked once more
     monkeypatch.setattr(Config, "AI_FALLBACK", "off")

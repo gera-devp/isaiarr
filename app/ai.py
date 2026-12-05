@@ -349,10 +349,12 @@ def complete(system, user, purpose="playlist", temperature=0.7, timeout=None):
     if len(chain) > 1 and _quota_until.get(chain[0][0], 0) > time.time():
         chain.reverse()                     # the first service's daily quota ran out a moment ago: start with the second
     last = None
+    failed = []                                 # (service, error) for each one that failed, in order
     for i, (p, mdl) in enumerate(chain):
         if Config.AI_MONTHLY_LIMIT > 0 and prices(p, mdl) != (0.0, 0.0):
             if month_spend()["cost"] >= Config.AI_MONTHLY_LIMIT:
                 last = AIError(f"Monthly AI limit of ${Config.AI_MONTHLY_LIMIT:g} reached (Settings → AI)")
+                failed.append((PROVIDERS[p][0], last))
                 continue
         tries = 1 if i + 1 < len(chain) else 2          # the last service gets a second go at a cut-off answer
         for t in range(tries):
@@ -372,10 +374,15 @@ def complete(system, user, purpose="playlist", temperature=0.7, timeout=None):
                 if isinstance(e, AIQuota):
                     _quota_until[p] = time.time() + QUOTA_PAUSE
                 break
+        if not failed or failed[-1][1] is not last:
+            failed.append((PROVIDERS[p][0], last))
         if i + 1 < len(chain):
             db.log(f"{PROVIDERS[p][0]} failed ({last}); asking {PROVIDERS[chain[i + 1][0]][0]} instead", "warn")
-    if len(chain) > 1:
-        raise AIError(f"Both AI services failed. {PROVIDERS[chain[-1][0]][0]}: {last}")
+    if len(failed) > 1:
+        names = [n for n, _ in failed]
+        same = names[0] == names[1]
+        raise AIError("Both AI services failed. " + " · ".join(
+            f"{n}{' (' + str(k + 1) + ')' if same else ''}: {e}" for k, (n, e) in enumerate(failed)))
     raise last
 
 

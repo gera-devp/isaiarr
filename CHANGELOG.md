@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.11.1 (2026-12-06)
+
+### Fixed
+- When both AI services failed, only one service's reason was shown, and sometimes under the wrong
+  service's name (after the first service's quota ran out, the second is asked first). Now both
+  are shown in the order they were asked, for example
+  *Groq: … · OpenAI-compatible server: …*.
+
 ## 3.11.0 (2026-11-25)
 
 ### Added
