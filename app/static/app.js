@@ -873,3 +873,122 @@ document.addEventListener('change', e => {
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); update(); } });
   update();
 })();
+
+// ---------------------------------------------------------------- 4.0 the player
+// Plays a song straight from the library (/stream/<id>) to check by ear that its title fits.
+// Any [data-play] button starts it; the queue is every [data-play] on the page, in order.
+// What's playing survives moving to another page (sessionStorage) and carries on from there.
+(function () {
+  const bar = document.getElementById('player');
+  const audio = document.getElementById('pl-audio');
+  if (!bar || !audio) return;
+  const $ = id => document.getElementById(id);
+  const KEY = 'isaiarr.player';
+  let queue = [], i = 0, seeking = false;
+  const mmss = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const save = () => {
+    try { sessionStorage.setItem(KEY, JSON.stringify({ queue, i, t: audio.currentTime || 0, playing: !audio.paused })); } catch (e) { /* private mode */ }
+  };
+  const item = el => ({ id: +el.dataset.play, title: el.dataset.title || '', sub: el.dataset.sub || '', art: el.dataset.art || '' });
+  function show(on) {
+    bar.hidden = !on;
+    document.documentElement.style.setProperty('--player-h', on ? (bar.offsetHeight || 76) + 'px' : '0px');
+  }
+  function mark() {
+    const id = queue[i] && queue[i].id;
+    document.querySelectorAll('tr[data-song].playing').forEach(r => r.classList.remove('playing'));
+    if (id) document.querySelectorAll(`tr[data-song="${id}"]`).forEach(r => r.classList.add('playing'));
+  }
+  function load(at, t, autoplay) {
+    if (!queue[at]) return;
+    i = at;
+    const s = queue[i];
+    audio.src = `/stream/${s.id}`;
+    $('pl-title').textContent = s.title || 'Untitled';
+    $('pl-sub').textContent = s.sub;
+    $('pl-note').textContent = queue.length > 1 ? `Song ${i + 1} of ${queue.length}` : '';
+    const art = $('pl-art');
+    if (s.art) { art.hidden = false; art.src = s.art; art.onerror = () => { art.hidden = true; }; } else art.hidden = true;
+    $('pl-title').removeAttribute('href');
+    fetch(`/api/songs/${s.id}`).then(r => r.ok ? r.json() : null).then(d => {
+      if (d && d.aid) $('pl-title').href = `/album/${d.aid}`;
+      if (d && !s.sub && d.artist) $('pl-sub').textContent = d.artist;
+    }).catch(() => {});
+    show(true); mark();
+    if (t) audio.addEventListener('loadedmetadata', () => { audio.currentTime = t; }, { once: true });
+    if (autoplay) audio.play().catch(() => bar.classList.remove('playing'));
+    save();
+  }
+  function start(list, at) { queue = list; load(at, 0, true); }
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-play]');
+    if (b) {
+      e.preventDefault(); e.stopPropagation();
+      const scope = b.closest('[data-playscope]') || document;
+      const all = [...scope.querySelectorAll('[data-play]')];
+      const seen = new Set(); const list = [];
+      all.forEach(x => { const id = +x.dataset.play; if (!seen.has(id)) { seen.add(id); list.push(item(x)); } });
+      const at = list.findIndex(x => x.id === +b.dataset.play);
+      if (queue[i] && queue[i].id === +b.dataset.play && !bar.hidden) { audio.paused ? audio.play() : audio.pause(); return; }
+      start(list, Math.max(0, at));
+      return;
+    }
+    const pa = e.target.closest('[data-playall]');
+    if (pa) {
+      e.preventDefault();
+      const box = document.querySelector(pa.dataset.playall);
+      const list = box ? [...box.querySelectorAll('[data-play]')].map(item) : [];
+      if (list.length) start(list, 0);
+    }
+  });
+  $('pl-play').addEventListener('click', () => { if (!audio.src) return; audio.paused ? audio.play() : audio.pause(); });
+  $('pl-next').addEventListener('click', () => { if (i + 1 < queue.length) load(i + 1, 0, true); });
+  $('pl-prev').addEventListener('click', () => {
+    if (audio.currentTime > 3 || i === 0) { audio.currentTime = 0; } else load(i - 1, 0, true);
+  });
+  $('pl-close').addEventListener('click', () => {
+    audio.pause(); audio.removeAttribute('src'); queue = []; show(false); mark();
+    try { sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+  });
+  const seek = $('pl-seek');
+  seek.addEventListener('input', () => { seeking = true; $('pl-pos').textContent = mmss(seek.value / 1000 * (audio.duration || 0)); });
+  seek.addEventListener('change', () => { if (audio.duration) audio.currentTime = seek.value / 1000 * audio.duration; seeking = false; });
+  audio.addEventListener('timeupdate', () => {
+    if (!seeking && audio.duration) seek.value = Math.round(audio.currentTime / audio.duration * 1000);
+    if (!seeking) $('pl-pos').textContent = mmss(audio.currentTime);
+  });
+  audio.addEventListener('loadedmetadata', () => { $('pl-dur').textContent = mmss(audio.duration); });
+  audio.addEventListener('play', () => { bar.classList.add('playing'); $('pl-play').setAttribute('aria-label', 'Pause'); save(); });
+  audio.addEventListener('pause', () => { bar.classList.remove('playing'); $('pl-play').setAttribute('aria-label', 'Play'); save(); });
+  audio.addEventListener('ended', () => { if (i + 1 < queue.length) load(i + 1, 0, true); else save(); });
+  audio.addEventListener('error', () => {
+    if (!audio.getAttribute('src')) return;
+    $('pl-note').textContent = "This browser can't play this file (an ALAC .m4a plays only in Safari)";
+    bar.classList.remove('playing');
+  });
+  window.addEventListener('pagehide', save);
+  setInterval(() => { if (!audio.paused) save(); }, 5000);
+  window.addEventListener('resize', () => { if (!bar.hidden) show(true); });
+
+  // carry on from the last page
+  try {
+    const st = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    if (st && st.queue && st.queue.length) { queue = st.queue; load(st.i || 0, st.t || 0, !!st.playing); }
+  } catch (e) { /* ignore */ }
+})();
+
+// 4.0: "Good morning / afternoon / evening" on Home, by the browser's clock
+(function () {
+  const h = document.querySelector('[data-greet]');
+  if (!h) return;
+  const hr = new Date().getHours();
+  h.textContent = hr < 5 ? 'Good evening' : hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+})();
+// 4.0: an album opened with ?play=1 (a cover's play button) starts playing
+(function () {
+  if (!/[?&]play=1\b/.test(location.search)) return;
+  const b = document.querySelector('[data-playall]');
+  if (b) b.click();
+  history.replaceState(null, '', location.pathname + location.search.replace(/[?&]play=1\b/, '').replace(/^&/, '?') + location.hash);
+})();

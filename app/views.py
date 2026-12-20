@@ -59,6 +59,12 @@ def cover_url(prop):
     return u.replace("100x100bb", "400x400bb").replace("150x150", "500x500")
 
 
+def art_url(aid, size=300):
+    """The album's art as Isaiarr serves it (files, then Plex, then the source); see art.py."""
+    from flask import url_for
+    return url_for("web.art_album", aid=aid, size=size)
+
+
 def card(a):
     """One album card in the review-queue list."""
     p = a.get("proposal") or {}
@@ -70,7 +76,7 @@ def card(a):
     return {"id": a["id"], "album": name, "director": a.get("album_artist") or al.get("album_artist") or "Unknown",
             "year": year or "—", "tracks": files, "source": source_text(p), "conf": c, "conf_class": conf_class(c),
             "status": a["status"], "approved": a["status"] in ("applying", "applied"),
-            "writing": a["status"] == "applying", "cover": cover_url(p), "tone": tone(name), "initial": initial(name),
+            "writing": a["status"] == "applying", "cover": art_url(a["id"]), "tone": tone(name), "initial": initial(name),
             "sent_back": bool(a.get("sent_back"))}
 
 

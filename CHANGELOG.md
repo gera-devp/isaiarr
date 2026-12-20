@@ -1,5 +1,31 @@
 # Changelog
 
+## 4.0.0 (2026-12-21)
+
+A new look, laid out like a music app, with album art and a player.
+
+### Added
+- **Album art everywhere**: Home, Library, the review queue, album pages, playlists and the sidebar.
+  It comes from the files first (a picture in the album folder, or one one folder up for disc
+  folders, or the art inside the audio files), then the poster Plex has (fetched by Isaiarr, so
+  the Plex token never reaches the browser), then the matched release's cover. Settings →
+  Appearance can turn the last two off.
+- **Album pages** have a large cover, and the header takes its colour from it. Songs are listed with
+  their file and title check, and a big play button plays the album. *Change art…* saves a picture
+  as `cover.jpg` in the album folder, which Plex reads too.
+- **A player** at the bottom of every page: play an album, a song or a playlist's songs to check
+  by ear that each title fits its song. Seeking works, and it carries on when you move to another
+  page. Nothing is written by playing.
+- **Library → Covers**: albums as a cover grid, with tick boxes for every bulk action. *Show as →
+  List* brings back the full table; Settings → Appearance sets the default.
+- **Home**: tiles for everything that needs you, and the albums tagged last as a cover shelf.
+- **The sidebar** lists the albums tagged last, with their covers.
+
+### Changed
+- Darker, neutral panels on near-black; rounder buttons; bigger headings. Every page uses the new
+  layout.
+- New dependency: Pillow, for scaling album art.
+
 ## 3.11.1 (2026-12-06)
 
 ### Fixed

@@ -3,61 +3,95 @@
 {% block title %}{{ a.title or 'Album' }} · Isaiarr{% endblock %}
 {% block bodyclass %}page-album{% endblock %}
 {% block body %}
-<header class="pagehead row">
-  <div class="titles">
-    <a class="back" href="{{ url_for('web.index', a=a.id if a.status in ('review','nomatch','error') else None) }}">{{ icon('back') }} Review queue</a>
+{% set src = (p.album.source if p else '') or ('itunes' if p and p.album.collection_id else '') %}
+{% set src_artist = (p.album.source_artist or p.album.itunes_artist) if p else '' %}
+{% set st_words = {'queued': 'Queued', 'analyzing': 'Analyzing', 'review': 'In review', 'nomatch': 'No match',
+                   'uptodate': 'Up to date', 'applying': 'Writing', 'applied': 'Tagged', 'rejected': 'Rejected', 'skipped': 'Skipped', 'error': 'Error'} %}
+<section class="hero" style="--tone: {{ head.color }}">
+  <a class="back" href="{{ url_for('web.index', a=a.id if a.status in ('review','nomatch','error') else None) if a.status in ('review','nomatch','error','queued','analyzing') else url_for('web.library') }}">{{ icon('back') }} {{ 'Review queue' if a.status in ('review','nomatch','error','queued','analyzing') else 'Library' }}</a>
+  <div class="hero-row">
+    <div class="hero-art" aria-hidden="true"><span>{{ head.initial }}</span><img src="{{ head.cover }}" alt="" onerror="this.remove()"></div>
+    <div class="meta">
+      <span class="kind">{{ pol_label[pol.policy] if pol else ('Collection' if p and p.collection else 'Album') }}</span>
+      <h1 class="hero-title">{{ head.name }}</h1>
+      <div class="subtitle">
+        {% if p %}<b>{{ p.album.album_artist or '—' }}</b>
+          {% if src_artist and src_artist != p.album.album_artist %}
+            <span class="muted">({{ src|srclabel }}: {{ src_artist }})</span>{% endif %}
+          · {{ p.album.date or ('various years' if p.collection else 'year unknown') }}{% if tracks %} · {{ tracks|length }} song{{ '' if tracks|length == 1 else 's' }}, {{ head.minutes }} min{% endif %}
+          · {{ p.album.genre or 'no genre' }}
+          {% if p.album.url %} · <a class="link" href="{{ p.album.url }}" target="_blank" rel="noopener">{{ src|srclabel }} {{ icon('external') }}</a>{% endif %}
+        {% elif a.album_artist %}<b>{{ a.album_artist }}</b>{% endif %}
+      </div>
+      <div class="facts">
+        <span class="badge {{ 'good' if a.status in ('applied','uptodate') else 'danger' if a.status in ('error','nomatch') else 'fix' if a.status == 'review' else 'okb' }} st-{{ a.status }}">{{ st_words.get(a.status, a.status) }}</span>
+        {% if a.verify and not a.verify.n_failed %}<span class="badge good">Files ✓</span>{% endif %}
+        {% if plex_on and a.plex_check %}<span class="badge {{ 'good' if a.plex_check.ok else 'danger' }}">Plex {{ '✓' if a.plex_check.ok else 'differs' }}</span>{% endif %}
+        {% if head.art %}<span class="badge okb">Art: {{ head.art.src }}</span>{% endif %}
+        {% if src %}<span class="badge src">{{ src|srclabel }}</span>{% endif %}
+        {% if p and p.collection %}<span class="badge accent">Collection</span>{% endif %}
+        {% if a.auto %}<span class="badge good" title="Written automatically: it passed every auto-approve rule">Auto-approved</span>{% endif %}
+        {% if conf is not none %}<span class="conf {{ conf_cls }}" title="Match confidence">{{ conf }}% match</span>{% endif %}
+        {% if p and p.matched is defined %}
+          <span class="{{ 'warn' if p.matched < p.files|length else 'muted' }}">{{ p.matched }} of {{ p.files|length }} tracks matched</span>
+        {% endif %}
+        {% set nchk = tracks|selectattr('severity')|list|length %}
+        {% if nchk %}<a class="badge fix" href="#songs">{{ nchk }} title{{ '' if nchk == 1 else 's' }} to check</a>{% endif %}
+        <a class="link small" href="#wrong">Wrong album?</a>
+      </div>
+      <div class="dpath">{{ a.path|rel }}{% if p %} · searched “{{ p.query.album }}”{% if p.query.artist %} + “{{ p.query.artist }}”{% endif %}{% endif %}</div>
+    </div>
   </div>
-  <div class="tools">
+</section>
+<div class="herobar" style="--tone: {{ head.color }}">
+  {% if tracks %}<button type="button" class="bigplay" data-playall="#songs" aria-label="Play this album">{{ icon('play') }}</button>{% endif %}
+
     {% if plex_on and a.status in ('applied', 'uptodate') %}
     <form method="post" action="{{ url_for('web.album_action', aid=a.id, action='plexrefresh') }}">
-      <button class="btn sm" title="Plex shows an old album name or titles? Unlock and refresh it in Plex">Refresh in Plex</button></form>
+      <button class="btn sm pillbtn" title="Plex shows an old album name or titles? Unlock and refresh it in Plex">Refresh in Plex</button></form>
     <form method="post" action="{{ url_for('web.album_action', aid=a.id, action='plexreadd') }}"
           data-confirm="Re-add this album in Plex? Plex forgets it for a minute or two, then adds it back so it's filed under the album artist in the tags ({{ a.album_artist or 'from the tags' }}). Star ratings and play counts are put back; the album's tracks drop out of Plex playlists. Nothing changes in your files.">
-      <button class="btn sm" title="Plex shows this album under the wrong artist? Make Plex add it again">{{ icon('refresh') }} Re-add in Plex</button></form>
+      <button class="btn sm pillbtn" title="Plex shows this album under the wrong artist? Make Plex add it again">{{ icon('refresh') }} Re-add in Plex</button></form>
     {% endif %}
     {% if a.status in ('applied', 'uptodate', 'rejected', 'error', 'skipped') %}
     <form method="post" action="{{ url_for('web.album_action', aid=a.id, action='review') }}">
-      <button class="btn sm" title="Tags look wrong? Re-check this album and keep it in the review queue until you approve it">{{ icon('tag') }} Send to review</button></form>
+      <button class="btn sm pillbtn" title="Tags look wrong? Re-check this album and keep it in the review queue until you approve it">{{ icon('tag') }} Send to review</button></form>
     {% endif %}
     {% if a.status in ('applied', 'uptodate', 'rejected', 'error') %}
     <form method="post" action="{{ url_for('web.album_action', aid=a.id, action='skip') }}"
           data-confirm="Skip this album from now on? Its tags stay exactly as they are, and scans, the watcher and a library-wide reset leave it alone. Re-check it any time to look again.">
       <input type="hidden" name="back" value="{{ url_for('web.album', aid=a.id) }}">
-      <button class="btn sm" title="These tags are right: never change this album on later scans">Skip from now on</button></form>
+      <button class="btn sm pillbtn" title="These tags are right: never change this album on later scans">Skip from now on</button></form>
     {% endif %}
-    {{ refresh_btn() }}</div>
-</header>
+    
+  <form method="post" action="{{ url_for('web.album_art_upload', aid=a.id) }}" enctype="multipart/form-data" class="artform">
+    <label class="btn sm pillbtn" title="Pick a picture: it's saved as cover.jpg in the album folder, which Plex reads too">Change art…
+      <input type="file" name="picture" accept="image/jpeg,image/png,image/webp" class="sr-only" data-autosubmit></label>
+  </form>
+  {{ refresh_btn() }}
+</div>
 
-{% set src = (p.album.source if p else '') or ('itunes' if p and p.album.collection_id else '') %}
-{% set src_artist = (p.album.source_artist or p.album.itunes_artist) if p else '' %}
-{% set st_words = {'queued': 'Queued', 'analyzing': 'Analyzing', 'review': 'In review', 'nomatch': 'No match',
-                   'uptodate': 'Up to date', 'applying': 'Writing', 'applied': 'Tagged', 'rejected': 'Rejected', 'skipped': 'Skipped', 'error': 'Error'} %}
-<section class="ahead">
-  {{ cover(head, 's88') }}
-  <div class="meta">
-    <h1 class="h1">{{ head.name }}</h1>
-    <div class="subtitle">
-      {% if p %}<b>{{ p.album.album_artist or '—' }}</b>
-        {% if src_artist and src_artist != p.album.album_artist %}
-          <span class="muted">({{ src|srclabel }}: {{ src_artist }})</span>{% endif %}
-        · {{ p.album.date or ('various years' if p.collection else 'year unknown') }} · {{ p.album.genre or 'no genre' }}
-        {% if p.album.url %} · <a class="link" href="{{ p.album.url }}" target="_blank" rel="noopener">{{ src|srclabel }} {{ icon('external') }}</a>{% endif %}
-      {% endif %}
-    </div>
-    <div class="facts">
-      <span class="badge {{ 'good' if a.status in ('applied','uptodate') else 'danger' if a.status in ('error','nomatch') else 'fix' if a.status == 'review' else 'okb' }} st-{{ a.status }}">{{ st_words.get(a.status, a.status) }}</span>
-      {% if src %}<span class="badge src">{{ src|srclabel }}</span>{% endif %}
-      {% if p and p.collection %}<span class="badge accent">Collection</span>{% endif %}
-      {% if a.auto %}<span class="badge good" title="Written automatically: it passed every auto-approve rule">Auto-approved</span>{% endif %}
-      {% if conf is not none %}<span class="conf {{ conf_cls }}" title="Match confidence">{{ conf }}% match</span>{% endif %}
-      {% if p and p.matched is defined %}
-        <span class="{{ 'warn' if p.matched < p.files|length else 'muted' }}">{{ p.matched }} of {{ p.files|length }} tracks matched</span>
-      {% endif %}
-      <a class="link small" href="#wrong">Wrong album?</a>
-    </div>
-    <div class="dpath">{{ a.path|rel }}{% if p %} · searched “{{ p.query.album }}”{% if p.query.artist %} + “{{ p.query.artist }}”{% endif %}{% endif %}</div>
+{% if tracks %}
+<section id="songs" class="songlist" aria-label="Songs in the files">
+  <div class="tablewrap">
+  <table class="trk">
+    <thead><tr><th scope="col" class="n">#</th><th scope="col">Title</th><th scope="col" class="hide-s">File</th><th scope="col" class="hide-s">Check</th><th scope="col" class="r">Length</th></tr></thead>
+    <tbody>
+    {% for t in tracks %}
+    <tr data-song="{{ t.id }}">
+      <td class="n"><span class="tn">{{ (t.tracknumber or '').split('/')[0] or loop.index }}</span>
+        <button type="button" class="rowplay" data-play="{{ t.id }}" data-title="{{ t.title or t.file }}" data-sub="{{ t.artist or '' }}" data-art="{{ url_for('web.art_song', sid=t.id, size=64) }}" aria-label="Play {{ t.title or t.file }}">{{ icon('play') }}</button></td>
+      <td><div class="tt"><span class="t1">{{ t.title or '(no title)' }}</span><span class="t2">{{ t.artist or '' }}</span></div></td>
+      <td class="hide-s faint small">{{ t.file }}</td>
+      <td class="hide-s small">{% if t.severity %}<span class="badge fix" title="{{ t.reasons|join('; ') }}">{{ t.reasons[0]|truncate(38) }}</span>{% else %}<span class="ok">✓</span>{% endif %}</td>
+      <td class="r muted">{{ t.duration|mmss }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
   </div>
 </section>
+{% endif %}
 
 {% if a.error %}<div class="note bad">{{ a.error }}</div>{% endif %}
 {% if a.status == 'skipped' %}<div class="note">{{ icon('check') }} <b>Skipped {{ a.updated|ago }}</b>: you marked this album as already correct, so nothing is written to it.

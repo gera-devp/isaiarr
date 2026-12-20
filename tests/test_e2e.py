@@ -368,13 +368,14 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PLEX_URL", "http://plex:32400")
     monkeypatch.setenv("PLEX_TOKEN", "x")
     monkeypatch.setenv("PLEX_MUSIC_PATH", "/music")
+    monkeypatch.setenv("LIBRARY_VIEW", "list")
     import app.config, app.db
     importlib.reload(app.config)
     app.db.reset_for_tests()
     for m in ("app.db", "app.tags", "app.sources.http", "app.sources.itunes", "app.sources.jiosaavn", "app.sources.wikipedia", "app.sources.discogs", "app.sources.musixmatch",
               "app.sources.deezer", "app.sources.tmdb", "app.sources.shazam",
               "app.matcher", "app.applier", "app.plex", "app.plexfix", "app.plexlive", "app.notify", "app.watcher", "app.songs", "app.ai",
-              "app.playlists", "app.dupes", "app.policy", "app.folders", "app.artists", "app.nfo", "app.trackcheck", "app.plexmeta",
+              "app.playlists", "app.dupes", "app.policy", "app.folders", "app.artists", "app.nfo", "app.trackcheck", "app.plexmeta", "app.art",
               "app.worker", "app.web"):
         importlib.reload(importlib.import_module(m))
     import requests
@@ -1975,7 +1976,7 @@ def test_library_shows_albums_that_differ_in_plex(env, monkeypatch):
     c = create_app(start_background=False).test_client()
     page = c.get("/library?tab=plex").get_data(as_text=True)
     assert "Differs in Plex · <span class=\"n\">2</span>" in page and "Wrong artist in Plex" in page and "Old details in Plex" in page
-    assert "Punnagai Mannan" not in page
+    assert "Punnagai Mannan" not in page.split('<main', 1)[1]          # (the sidebar's "Recently tagged" may list it)
     page = c.get("/library?tab=plex&kind=artist").get_data(as_text=True)
     assert "Roja" in page and "Mouna Ragam" not in page.split("<tbody>")[1]
     # "select all in this view" on that tab only takes the differing albums, never the whole library
@@ -3551,3 +3552,75 @@ def test_mistral_provider_and_rate_limit_waits(env, monkeypatch):
     assert [s for s in slept if s >= 20] == [20, 40, 60] and not seq
     html = create_app(start_background=False).test_client().get("/settings?tab=ai").get_data(as_text=True)
     assert "Mistral API key" in html and "Mistral (free plan available)" in html
+
+
+def test_album_art_player_and_cover_grid(env, monkeypatch):
+    """4.0: art from the folder, then inside the files, then Plex; the player streams the file; covers grid."""
+    import io as _io
+    from PIL import Image
+    music, data, album = env
+    album = str(album)
+    from app import art as ART, create_app, db, songs, worker
+    from app.config import Config
+    songs.index_all()
+    aid = worker.queue_album(album, origin="manual")
+    run_jobs()
+    db.album_update(aid, status="applied")
+    c = create_app(start_background=False).test_client()
+
+    def jpg(color, size=900):
+        b = _io.BytesIO()
+        Image.new("RGB", (size, size), color).save(b, "JPEG")
+        return b.getvalue()
+
+    # 1. no art anywhere yet: 404 (the page shows the initial), Plex is asked in the background
+    asked = []
+    monkeypatch.setattr(ART, "_from_plex", lambda f: asked.append(f) or None)
+    monkeypatch.setattr(ART, "_from_source", lambda f: None)
+    r = c.get(f"/art/a/{aid}/300")
+    assert r.status_code == 404
+    ART._worker.join(5)
+    assert asked == [album] and db.q("SELECT src FROM art WHERE folder=?", (album,), one=True)["src"] == ""
+    # 2. art inside a file is found straight away and wins
+    from mutagen.flac import FLAC, Picture
+    pic = Picture(); pic.type = 3; pic.mime = "image/jpeg"; pic.data = jpg((20, 90, 160))
+    f = FLAC(os.path.join(album, "01 pathala.flac")); f.add_picture(pic); f.save()
+    r = c.get(f"/art/a/{aid}/300")
+    assert r.status_code == 200 and r.mimetype == "image/jpeg"
+    assert Image.open(_io.BytesIO(r.data)).size == (300, 300)
+    info = ART.info(album)
+    assert info["src"] == "inside the files" and info["color"].startswith("#")
+    # 3. a cover.jpg in the folder wins over that, and its colour is used for the album page header
+    with open(os.path.join(album, "cover.jpg"), "wb") as fh:
+        fh.write(jpg((200, 40, 30)))
+    assert Image.open(_io.BytesIO(c.get(f"/art/a/{aid}/640").data)).size == (640, 640)
+    info = ART.info(album)
+    assert info["src"] == "cover.jpg in the folder"
+    r_, g_, b_ = (int(info["color"][i:i + 2], 16) for i in (1, 3, 5))
+    assert r_ > g_ and r_ > b_ and max(r_, g_, b_) <= 0.36 * 255 * 2      # red, and dark enough for white text
+    page = c.get(f"/album/{aid}").get_data(as_text=True)
+    assert f"--tone: {info['color']}" in page and "Art: cover.jpg in the folder" in page
+    assert 'data-playall="#songs"' in page and 'data-play="' in page and "Change art" in page
+    # 4. the player streams the file itself, with ranges for seeking; nothing outside the library
+    sid = db.q("SELECT id FROM songs WHERE path=?", (os.path.join(album, "Track02.mp3"),), one=True)["id"]
+    r = c.get(f"/stream/{sid}", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.data) == 100 and r.mimetype == "audio/mpeg"
+    db.x("UPDATE songs SET path='/etc/passwd' WHERE id=?", (sid,))
+    assert c.get(f"/stream/{sid}").status_code == 404
+    assert c.get(f"/api/songs/{sid + 1}").get_json()["aid"] == aid
+    # 5. uploading art saves cover.jpg (the old one kept) and refreshes the cache
+    r = c.post(f"/albums/{aid}/art", data={"picture": (_io.BytesIO(jpg((10, 160, 60), 1200)), "new.jpg")},
+               content_type="multipart/form-data")
+    assert r.status_code == 302
+    assert os.path.exists(os.path.join(album, "cover.isaiarr-old.jpg"))
+    c.get(f"/art/a/{aid}/300")
+    assert ART.info(album)["color"] != info["color"]
+    # 6. Library: covers grid (the default), with selection boxes for the bulk actions; List still there
+    monkeypatch.setattr(Config, "LIBRARY_VIEW", "grid")
+    page = c.get("/library").get_data(as_text=True)
+    assert 'class="covergrid libgrid"' in page and f'name="ids" value="{aid}"' in page and f"/art/a/{aid}/300" in page
+    r = c.get("/library?view=list")
+    assert 'class="list cards lib"' in r.get_data(as_text=True) and "libview=list" in r.headers.get("Set-Cookie", "")
+    # 7. Home: the shelf and the sidebar show the album with its cover; the player bar is on every page
+    page = c.get("/").get_data(as_text=True)
+    assert "Recently tagged" in page and f"/album/{aid}?play=1" in page and 'id="player"' in page

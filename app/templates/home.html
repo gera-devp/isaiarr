@@ -4,12 +4,48 @@
 {% block body %}
 <header class="pagehead">
   <div class="titles">
-    <h1 class="h1">Home</h1>
+    <h1 class="h1" data-greet>Home</h1>
     <p class="subtitle">Your library and Plex side by side, and what's left to do.</p>
   </div>
   <div class="tools"><a class="btn" href="{{ url_for('web.scan') }}">{{ icon('scan') }} Scan a folder…</a></div>
 </header>
 
+{% set mix = h.shelf %}
+{% if h.todo %}
+<h2 class="sr-only" id="todo-h">To do</h2>
+<section class="quick" aria-labelledby="todo-h" id="todo">
+  {% for t in h.todo %}
+  <a class="qtile" href="{{ t.url }}" title="{{ t.text }}">
+    <span class="mosaic" aria-hidden="true">{% for k in range(4) %}{% set x = mix[(loop.index0 + k * 3 + t.text|length) % mix|length] if mix else none %}<span style="--tone: {{ x.tone if x else '#2A2624' }}">{% if x %}<img src="{{ url_for('web.art_album', aid=x.id, size=64) }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>{% endfor %}</span>
+    <span class="ql">{{ t.text[:1]|upper }}{{ t.text[1:] }}</span>
+    <span class="qn {{ {'bad': 'bad', 'warn': 'warn'}.get(t.tone, '') }}">{{ '{:,}'.format(t.n) }}</span>
+  </a>
+  {% endfor %}
+</section>
+{% else %}
+<p class="muted">Nothing to do: your files and Plex agree.</p>
+{% endif %}
+
+{% if h.shelf %}
+<section class="shelf" aria-labelledby="sh-h">
+  <div class="shelfhead"><h2 id="sh-h">Recently tagged</h2><a href="{{ url_for('web.library', view='grid') }}">Show all</a></div>
+  <div class="covergrid">
+    {% for x in h.shelf %}
+    <div class="acard">
+      <a href="{{ url_for('web.album', aid=x.id) }}" class="stack">
+        <span class="art" style="--tone: {{ x.tone }}" aria-hidden="true">{{ x.initial }}<img src="{{ url_for('web.art_album', aid=x.id, size=300) }}" alt="" loading="lazy" onerror="this.remove()"></span>
+        <span class="t1 lt"><span class="l1">{{ x.title }}</span></span>
+        <span class="t2">{{ x.director or '—' }}{% if x.year %} · {{ x.year }}{% endif %}</span>
+        <span class="t3 {{ x.state_tone }}">{{ x.state }}</span>
+      </a>
+      <a class="fab" href="{{ url_for('web.album', aid=x.id, play=1) }}" aria-label="Play {{ x.title }}">{{ icon('play') }}</a>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<h2 class="shelfhead h2">Your files and Plex</h2>
 <section class="card plexlink" aria-live="polite">
   <div class="plstatus">
     {% set live = h.live %}
@@ -43,17 +79,7 @@
   <p class="small muted" id="pl-at">{% if h.plex_at %}Plex totals updated {{ h.plex_at|ago }}{% if live.connected %}; they follow Plex as it changes{% endif %}.{% endif %}</p>
 </section>
 
-<section class="card" aria-labelledby="todo-h">
-  <div class="cardhead"><h2 id="todo-h" class="h3">To do</h2></div>
-  <ul class="plain todo" id="todo">
-    {% for t in h.todo %}
-    <li><a href="{{ t.url }}"><span class="badge {{ {'bad': 'danger', 'warn': 'fix', 'src': 'src'}[t.tone] }} n">{{ '{:,}'.format(t.n) }}</span>
-      <span>{{ t.text }}</span><span class="go" aria-hidden="true">›</span></a></li>
-    {% else %}
-    <li class="muted">Nothing to do: your files and Plex agree.</li>
-    {% endfor %}
-  </ul>
-</section>
+
 
 <section class="card" aria-labelledby="rec-h">
   <div class="cardhead"><h2 id="rec-h" class="h3">Recent</h2><a class="small link" href="{{ url_for('web.history') }}">All activity</a></div>

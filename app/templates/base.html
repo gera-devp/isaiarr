@@ -14,11 +14,12 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
 </head>
 {% set ep = request.endpoint %}
-{% set section = 'home' if ep == 'web.home' else 'queue' if ep in ('web.index', 'web.album') else 'library' if ep in ('web.library', 'web.decisions_page', 'web.folders_page', 'web.artists_page', 'web.scan')
+{% set section = 'home' if ep == 'web.home' else 'queue' if ep == 'web.index' or (ep == 'web.album' and a is defined and a.status in ('review', 'nomatch', 'error', 'queued', 'analyzing')) else 'library' if ep in ('web.album', 'web.library', 'web.decisions_page', 'web.folders_page', 'web.artists_page', 'web.scan')
    else 'scan' if ep == 'web.scan' else 'playlists' if ep in ('web.playlists_page', 'web.playlist_view') else 'dupes' if ep in ('web.duplicates_page', 'web.duplicates_bin') else 'activity' if ep in ('web.history', 'web.log', 'web.activity_now') else 'settings' if ep == 'web.settings' else '' %}
 <body class="{% block bodyclass %}{% endblock %}">
 <div class="shell">
-<nav class="side" aria-label="Main">
+<aside class="side">
+<nav class="sidepanel navpanel" aria-label="Main">
   <div class="brand">
     <a class="logo" href="{{ url_for('web.home') }}" aria-label="Isaiarr home">{{ logo_mark() }}</a>
     <div>
@@ -42,6 +43,20 @@
     <a href="{{ url_for('web.activity') }}" {% if section == 'activity' %}aria-current="page"{% endif %}>{{ icon('activity') }}<span class="lbl">Activity</span></a>
     <a href="{{ url_for('web.settings') }}" {% if section == 'settings' %}aria-current="page"{% endif %}>{{ icon('settings') }}<span class="lbl">Settings</span></a>
   </div>
+</nav>
+{% if side_albums %}
+<section class="sidepanel libpanel" aria-labelledby="yl-h">
+  <div class="libhead"><h2 id="yl-h">Recently tagged</h2><a href="{{ url_for('web.library', view='grid') }}">Show all</a></div>
+  <ul class="plain liblist">
+    {% for x in side_albums %}
+    <li><a href="{{ url_for('web.album', aid=x.id) }}" title="{{ x.title }}">
+      <span class="cover s40" style="--tone: {{ x.tone }}" aria-hidden="true">{{ x.initial }}<img src="{{ url_for('web.art_album', aid=x.id, size=64) }}" alt="" loading="lazy" onerror="this.remove()"></span>
+      <span class="lt"><span class="l1">{{ x.title }}</span><span class="l2">{{ x.director }}</span></span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+<div class="sidepanel statuswrap">
   <div class="statuscard" id="statuscard">
     <div class="statusline"><span class="dot {{ watch_state }}" id="watch-dot" aria-hidden="true"></span>
       <span id="watch-text">{{ {'live': 'Watcher live', 'paused': 'Paused', 'off': 'Watcher off'}[watch_state] }}</span>
@@ -59,7 +74,8 @@
     </div>
     {% endif %}
   </div>
-</nav>
+</div>
+</aside>
 
 <main class="content" id="main">
   {% with msgs = get_flashed_messages() %}
@@ -84,6 +100,29 @@
   </footer>
 </main>
 </div>
+
+{# The player: plays a song straight from the library, to check by ear that its title fits. #}
+<footer class="player" id="player" hidden aria-label="Player">
+  <div class="pl-now">
+    <span class="cover s56" aria-hidden="true"><img id="pl-art" src="" alt="" hidden></span>
+    <span class="lt"><a class="l1" id="pl-title" href="#"></a><span class="l2" id="pl-sub"></span></span>
+  </div>
+  <div class="pl-mid">
+    <div class="pl-btns">
+      <button type="button" class="pl-btn" id="pl-prev" aria-label="Previous song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button type="button" class="pl-play" id="pl-play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4v16l13-8z"/><path class="i-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+      <button type="button" class="pl-btn" id="pl-next" aria-label="Next song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    </div>
+    <div class="pl-bar"><span id="pl-pos">0:00</span>
+      <input type="range" id="pl-seek" min="0" max="1000" value="0" aria-label="Position in the song">
+      <span id="pl-dur">0:00</span></div>
+  </div>
+  <div class="pl-right">
+    <span class="small muted" id="pl-note"></span>
+    <button type="button" class="pl-btn" id="pl-close" aria-label="Close the player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>
+  </div>
+  <audio id="pl-audio" preload="none"></audio>
+</footer>
 
 {# In-page confirmation: native confirm() popups can be blocked inside app web views (nzb360). #}
 <div class="modal" id="confirm" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-text">

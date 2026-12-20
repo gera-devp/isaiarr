@@ -76,11 +76,25 @@ It's never auto-approved; the **Sent back** filter in the queue lists everything
 
 ### Screens
 
-![Review queue](docs/screenshots/review-queue.png)
+![Album page](docs/screenshots/album-4.0.png)
+
+Since 4.0 the interface is laid out like a music app: dark panels, big album art, and a player.
+
+- **Album art** comes from the files first: a picture in the album folder (`cover.jpg`, `folder.jpg`,
+  `front.png`, `AlbumArt*.jpg`, also one folder up for `CD 1`/`Disc 2` folders) or the art inside the audio
+  files. When there is none, the poster Plex has (fetched by Isaiarr, so your Plex token stays on the NAS),
+  then the cover of the matched release. Scaled copies are kept in `/config/art`. *Change art…* on an album
+  page saves a picture as `cover.jpg` in its folder, which Plex reads too (the old one is kept as
+  `cover.isaiarr-old.jpg`). Each album page takes its header colour from its cover.
+- **The player** plays songs straight from your library, to check by ear that a title fits its song. Play
+  a whole album, a song, or a playlist's songs; it carries on as you move between pages. MP3, FLAC and AAC
+  play in every browser; ALAC `.m4a` only in Safari. Playing never writes anything.
+- **Library** shows albums as covers (tick them for the bulk actions) or as the full list:
+  *Show as* on the page, or Settings → Appearance.
 
 | Screen | What it's for |
 |---|---|
-| Home | Album artists, albums and tracks in your files next to Plex's live totals; Plex status; one to-do list for everything open; recent activity |
+| Home | Tiles for everything open, the albums tagged last as a cover shelf, your files' counts next to Plex's live totals, recent activity |
 | Review queue | Filter chips (fixes, fill blanks, Various Artists, low confidence, sent back), search, sort, one-click approve |
 | Library | Four views: **Albums** (every album by status, bulk actions, Differs in Plex), **Folders** (browse and decide whole folder trees), **Artists** (every album artist, spellings, singers as Album Artist, same-name artists in Plex), **Needs a decision**. *Scan a folder…* is here too |
 | Duplicates | The same song more than once; keep the best copy, the rest go to a bin |

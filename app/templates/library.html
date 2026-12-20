@@ -38,6 +38,11 @@
   {% endfor %}
   {% if plex_on %}<a class="chip" href="{{ url_for('web.library', tab='plex') }}" {% if tab == 'plex' %}aria-current="page"{% endif %}>Differs in Plex · <span class="n">{{ plex_counts.all }}</span></a>{% endif %}
 </nav>
+<div class="viewrow"><span class="small muted">Show as</span>
+      <a class="chip{{ ' on' if view == 'grid' }}" href="{{ url_for('web.library', tab=tab, q=q or None, kind=kind if tab == 'plex' else None, sort=srt.key, dir=srt.dir, view='grid') }}" {% if view == 'grid' %}aria-current="true"{% endif %}>Covers</a>
+      <a class="chip{{ ' on' if view == 'list' }}" href="{{ url_for('web.library', tab=tab, q=q or None, kind=kind if tab == 'plex' else None, sort=srt.key, dir=srt.dir, view='list') }}" {% if view == 'list' %}aria-current="true"{% endif %}>List</a>
+
+</div>
 
 {% if tab == 'plex' %}
 <section class="card plexdiff">
@@ -72,9 +77,34 @@
   {% endif %}
   <div class="listbar">
     <label class="check tight"><input type="checkbox" onclick="toggleAll(this)"> All on page</label>
+
     {{ sort_picker([('updated','Updated'),('confidence','Match'),('album','Album'),('artist','Music director'),('folder','Folder'),('status','Status'),('tracks','Tracks')], srt) }}
   </div>
-  <div class="tablecard">
+  <div class="tablecard{{ ' gridcard' if view == 'grid' }}">
+  {% if view == 'grid' %}
+  <div class="covergrid libgrid">
+    {% for a in albums %}
+    {% set name = a.title or (a.path|rel).split('/')[-1] %}
+    {% set v, pc, d, pol = a.verify, a.plex_check, diffs.get(a.path), pols.get(a.path) %}
+    <div class="acard">
+      <label class="sel"><input type="checkbox" name="ids" value="{{ a.id }}" aria-label="Select {{ name }}"></label>
+      <a href="{{ url_for('web.album', aid=a.id) }}" class="stack">
+        <span class="art" style="--tone: {{ art_colors.get(a.path) or tone(name) }}" aria-hidden="true">{{ initial(name) }}<img src="{{ url_for('web.art_album', aid=a.id, size=300) }}" alt="" loading="lazy" onerror="this.remove()"></span>
+        <span class="t1" title="{{ name }}">{{ name }}</span>
+        <span class="t2">{{ a.album_artist or '—' }}{% if a.n_files %} · {{ a.n_files }} song{{ '' if a.n_files == 1 else 's' }}{% endif %}</span>
+        {% if a.status in ('review', 'nomatch', 'error', 'queued', 'analyzing', 'applying') %}
+          <span class="t3 info">{{ {'review': 'Waiting for review', 'nomatch': 'No match', 'error': 'Error', 'queued': 'Queued', 'analyzing': 'Analyzing…', 'applying': 'Writing tags…'}[a.status] }}</span>
+        {% elif v and v.n_failed %}<span class="t3 bad">{{ v.n_failed }} tag(s) didn't stick</span>
+        {% elif d %}<span class="t3 warn">{{ 'Wrong artist in Plex' if d.kind == 'artist' else 'Old details in Plex' }}</span>
+        {% elif pc and not pc.ok %}<span class="t3 warn">Differs in Plex</span>
+        {% elif a.status in ('applied', 'uptodate') %}<span class="t3 ok">Files ✓{% if pc and pc.ok %} · Plex ✓{% endif %}{% if pol %} · {{ pol_label[pol.policy] }}{% endif %}</span>
+        {% else %}<span class="t3 muted">{{ a.status }}</span>{% endif %}
+      </a>
+      <a class="fab" href="{{ url_for('web.album', aid=a.id, play=1) }}" aria-label="Play {{ name }}">{{ icon('play') }}</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
   <table class="list cards lib">
     <thead><tr>
       <th class="ck"><input type="checkbox" onclick="toggleAll(this)" aria-label="Select all on this page"></th>
@@ -107,6 +137,7 @@
     {% endfor %}
     </tbody>
   </table>
+  {% endif %}
   <div class="bulk">
     <span class="muted"><b class="selcount">0</b> selected</span>
     <span class="spacer"></span>

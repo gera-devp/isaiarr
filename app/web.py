@@ -6,11 +6,11 @@ import time
 
 import threading
 
-from flask import (Blueprint, Response, abort, flash, g, jsonify, redirect, render_template, request,
+from flask import (Blueprint, Response, abort, make_response, send_file, flash, g, jsonify, redirect, render_template, request,
                    url_for)
 
 from . import plexmeta as PM
-from . import __version__, ai, applier, artists as AR, db, plexlive, folders as FO, policy as POL, dupes, matcher, notify, playlists as PL, plex, plexfix, settings as S, reset as RS, songs, trackcheck as TC, views, watcher, worker
+from . import __version__, ai, applier, art as ART, artists as AR, db, plexlive, folders as FO, policy as POL, dupes, matcher, notify, playlists as PL, plex, plexfix, settings as S, reset as RS, songs, trackcheck as TC, views, watcher, worker
 from .config import Config
 from .sources import itunes
 from .sources.http import SourceError
@@ -160,11 +160,25 @@ def ctx():
             "watch_state": _watch_state(),
             "plex_state": _conn_state("plex", Config.PLEX_URL and Config.PLEX_TOKEN),
             "discord_state": _conn_state("discord", Config.DISCORD_WEBHOOK),
-            "accent": Config.ACCENT, "pct": views.pct,
+            "accent": Config.ACCENT, "pct": views.pct, "tone": views.tone, "initial": views.initial,
             "dupe_count": db.q("SELECT COUNT(*) n FROM dupe_groups WHERE ignored=0", one=True)["n"],
             "plex_on": plex.enabled(),
             "lib_decisions": len(POL.suggestions()) if request.endpoint in LIB_VIEWS else 0,
-            "lib_tracks": TC.count() if request.endpoint in LIB_VIEWS else 0}
+            "lib_tracks": TC.count() if request.endpoint in LIB_VIEWS else 0,
+            "side_albums": _side_albums()}
+
+
+def _side_albums(n=8):
+    """The sidebar's "Recently tagged": the albums written to last."""
+    if request.endpoint in (None, "static", "web.healthz") or request.path.startswith(("/api/", "/art/", "/stream/")):
+        return []
+    out = []
+    for r in db.q("SELECT id, path, title, album_artist FROM albums WHERE status IN ('applied', 'uptodate') "
+                  "ORDER BY updated DESC LIMIT ?", (n,)):
+        name = r["title"] or os.path.basename(r["path"].rstrip("/"))
+        out.append({"id": r["id"], "title": name, "director": r["album_artist"] or "", "tone": views.tone(name),
+                    "initial": views.initial(name)})
+    return out
 
 
 # ------------------------------------------------------------------ queue
@@ -210,8 +224,29 @@ def home_data():
     add(db.q("SELECT COUNT(*) n FROM dupe_groups WHERE ignored=0", one=True)["n"], "groups of duplicate songs",
         url_for("web.duplicates_page"), "src")
     recent = [dict(r) for r in db.q("SELECT ts, level, message FROM log ORDER BY id DESC LIMIT 8")]
+    shelf = []
+    for r in db.q("SELECT id, path, title, album_artist, status, verify, plex_check, proposal FROM albums "
+                  "WHERE status IN ('applied', 'uptodate', 'applying') ORDER BY updated DESC LIMIT 12"):
+        a = dict(r)
+        name = a["title"] or os.path.basename(a["path"].rstrip("/"))
+        try:
+            year = ((json.loads(a["proposal"]) if a["proposal"] else {}).get("album") or {}).get("date") or ""
+        except ValueError:
+            year = ""
+        v = json.loads(a["verify"]) if a["verify"] else None
+        pc = json.loads(a["plex_check"]) if a["plex_check"] else None
+        if a["status"] == "applying":
+            state, tone = "Writing tags…", "info"
+        elif v and v.get("n_failed"):
+            state, tone = f"{v['n_failed']} tag(s) didn't stick", "bad"
+        elif pc and pc.get("ok") is False:
+            state, tone = "Differs in Plex", "warn"
+        else:
+            state, tone = "Files ✓" + (" · Plex ✓" if pc and pc.get("ok") else ""), "ok"
+        shelf.append({"id": a["id"], "title": name, "director": a["album_artist"] or "", "year": str(year)[:4],
+                      "state": state, "state_tone": tone, "tone": views.tone(name), "initial": views.initial(name)})
     return {"local": local, "plex": live.get("counts"), "plex_at": live.get("counts_at"), "live": live,
-            "plex_on": plex.enabled(), "todo": todo, "recent": recent, "watch": watcher.status()}
+            "plex_on": plex.enabled(), "todo": todo, "recent": recent, "watch": watcher.status(), "shelf": shelf}
 
 
 @bp.route("/api/home")
@@ -284,14 +319,20 @@ def library():
     diffs = {f: d for f, d in diffs.items() if f in known}
     plex_counts = {"all": len(diffs), "artist": sum(1 for d in diffs.values() if d["kind"] == "artist"),
                    "details": sum(1 for d in diffs.values() if d["kind"] == "details")}
-    return render_template("library.html", albums=albums, tab=tab, tabs=TAB_LABELS, q=search or "",
+    view = request.args.get("view") or request.cookies.get("libview") or Config.LIBRARY_VIEW
+    view = view if view in ("grid", "list") else "grid"
+    resp = make_response(render_template("library.html", albums=albums, tab=tab, tabs=TAB_LABELS, q=search or "", view=view,
+                           art_colors=ART.colors(a["path"] for a in albums),
                            diffs=diffs, kind=kind, plex_counts=plex_counts, plex_st=plexfix.status(),
                            pols=POL.all_policies(), pol_label=POL.LABEL, policies=POL.POLICIES,
                            plex_synced=(db.state_get("songs_plex") or {}),
                            only_parts=matcher.ONLY_PARTS, plex_parts=PM.PLEX_PARTS,
                            plex_part_on={k: PM.part_on(k) for k in PM.PLEX_PARTS},
                            pg=pg, srt=srt, watch=watcher.status(), artists=artists, unchecked=len(unchecked),
-                           folders=db.q("SELECT COUNT(DISTINCT folder) n FROM songs", one=True)["n"] or 0)
+                           folders=db.q("SELECT COUNT(DISTINCT folder) n FROM songs", one=True)["n"] or 0))
+    if request.args.get("view") in ("grid", "list"):
+        resp.set_cookie("libview", view, max_age=365 * 86400, samesite="Lax")
+    return resp
 
 
 def _unchecked_folders():
@@ -779,7 +820,18 @@ def album(aid):
                    "FROM backups WHERE album_id=? GROUP BY batch ORDER BY batch DESC", (aid,))
     prop = a["proposal"]
     name = ((prop or {}).get("album") or {}).get("album") or a["path"].rstrip("/").split("/")[-1]
-    head = {"tone": views.tone(name), "initial": views.initial(name), "cover": views.cover_url(prop), "name": name}
+    art = ART.info(a["path"])
+    head = {"tone": views.tone(name), "initial": views.initial(name), "cover": url_for("web.art_album", aid=aid, size=640),
+            "name": name, "color": (art or {}).get("color") or views.tone(name), "art": art}
+    tracks = [dict(r) for r in db.q(
+        "SELECT s.id, s.path, s.title, s.artist, s.duration, s.tracknumber, t.reasons, t.severity FROM songs s "
+        "LEFT JOIN track_check t ON t.path=s.path AND t.dismissed=0 WHERE s.folder=? "
+        "ORDER BY CAST(COALESCE(NULLIF(s.tracknumber, ''), '999') AS INTEGER), s.path", (a["path"],))]
+    for t in tracks:
+        t["file"] = os.path.basename(t["path"])
+        t["reasons"] = json.loads(t["reasons"]) if t["reasons"] else []
+    song_ids = {t["file"]: t["id"] for t in tracks}
+    head["minutes"] = round(sum(t["duration"] or 0 for t in tracks) / 60)
     conf = views.pct(a["confidence"]) if a["confidence"] is not None else None
     st = plexfix.status()
     plex_job = ({"ok": None, "msg": "re-adding the album now…", "at": None} if st["current"] == aid else
@@ -797,7 +849,7 @@ def album(aid):
             pm["review"] = prop["review"]               # not written yet: what the analysis found
         pm["last"] = a.get("plex_meta")
     return render_template("album.html", a=a, p=prop, backups=backups, head=head, plex_job=plex_job, wide=wide,
-                           plex_meta=pm,
+                           plex_meta=pm, tracks=tracks, song_ids=song_ids,
                            pol=pol, sug=sug, policies=POL.POLICIES, pol_label=POL.LABEL, n_songs=len(song_rows),
                            conf=conf, conf_cls=views.conf_class(conf) if conf is not None else "")
 
@@ -1281,7 +1333,8 @@ def settings():
 
 def _song_view(r, why=""):
     name = r.get("film") or r.get("album") or r.get("title") or "?"
-    return {**r, "why": why, "tone": views.tone(name), "initial": views.initial(name), "cover": ""}
+    return {**r, "why": why, "tone": views.tone(name), "initial": views.initial(name),
+            "cover": url_for("web.art_song", sid=r["id"], size=64) if r.get("id") else ""}
 
 
 def _mosaic(ids):
@@ -1682,6 +1735,84 @@ def restart():
     db.log("Restart requested from Settings")
     threading.Timer(1.0, lambda: os._exit(3)).start()
     return render_template("restarting.html")
+
+
+# ------------------------------------------------------------------ album art and playback
+
+def _art_response(folder, size):
+    p = ART.path_for(folder, size) if folder else None
+    if not p:
+        return Response(status=404, headers={"Cache-Control": "no-store"})
+    r = send_file(p, mimetype="image/jpeg", conditional=True, max_age=0)
+    r.headers["Cache-Control"] = "private, max-age=3600"
+    return r
+
+
+@bp.route("/art/a/<int:aid>/<int:size>")
+def art_album(aid, size):
+    a = db.q("SELECT path FROM albums WHERE id=?", (aid,), one=True)
+    return _art_response(a["path"] if a else None, size)
+
+
+@bp.route("/art/s/<int:sid>/<int:size>")
+def art_song(sid, size):
+    r = db.q("SELECT folder FROM songs WHERE id=?", (sid,), one=True)
+    return _art_response(r["folder"] if r else None, size)
+
+
+@bp.route("/albums/<int:aid>/art", methods=["POST"])
+def album_art_upload(aid):
+    a = db.album_get(aid)
+    f = request.files.get("picture")
+    if not a or not f:
+        flash("Choose a picture first")
+        return redirect(url_for("web.album", aid=aid) if a else url_for("web.library"))
+    data = f.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        flash("That picture is over 20 MB")
+        return redirect(url_for("web.album", aid=aid))
+    try:
+        note = ART.save_cover(a["path"], data)
+    except Exception as e:  # noqa: BLE001
+        flash(f"Couldn't use that picture: {e}")
+        return redirect(url_for("web.album", aid=aid))
+    db.log(f"{note}")
+    if Config.PLEX_RESCAN and Config.PLEX_URL:
+        try:
+            plex.refresh(a["path"])
+        except Exception:  # noqa: BLE001
+            pass
+    flash(note + ". Plex picks it up at its next refresh.")
+    return redirect(url_for("web.album", aid=aid))
+
+
+STREAM_TYPES = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+                ".opus": "audio/ogg", ".wav": "audio/wav", ".aac": "audio/aac"}
+
+
+@bp.route("/stream/<int:sid>")
+def stream(sid):
+    """The audio file itself, for the player (seeking works through HTTP ranges). Read-only."""
+    r = db.q("SELECT path FROM songs WHERE id=?", (sid,), one=True)
+    if not r:
+        abort(404)
+    p = os.path.normpath(r["path"])
+    root = os.path.normpath(Config.MUSIC_DIR)
+    if not (p.startswith(root + os.sep) and os.path.isfile(p)):
+        abort(404)
+    resp = send_file(p, mimetype=STREAM_TYPES.get(os.path.splitext(p)[1].lower(), "application/octet-stream"),
+                     conditional=True, max_age=0)
+    resp.headers["Cache-Control"] = "private, max-age=600"
+    return resp
+
+
+@bp.route("/api/songs/<int:sid>")
+def api_song(sid):
+    r = db.q("SELECT s.id, s.title, s.artist, s.album, s.duration, a.id aid FROM songs s "
+             "LEFT JOIN albums a ON a.path=s.folder WHERE s.id=?", (sid,), one=True)
+    if not r:
+        abort(404)
+    return jsonify(dict(r))
 
 
 @bp.route("/healthz")

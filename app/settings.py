@@ -304,6 +304,14 @@ SCHEMA = [
 
     # ---------------------------------------------------------------- appearance
     S("ACCENT", "choice", "#F2A43A", "appearance", "Accent colour", choices=ACCENTS, swatches=True),
+    S("LIBRARY_VIEW", "choice", "grid", "appearance", "Library shows albums as",
+      "Covers is the Spotify-style grid; List is the table with every column. The switch on the Library page changes it too.",
+      choices=[("grid", "Covers"), ("list", "List")]),
+    S("ART_FROM_PLEX", "bool", True, "appearance", "Album art from Plex",
+      "When an album folder has no picture of its own (cover.jpg, folder.jpg, or art inside the files), "
+      "show the poster Plex has for it. Isaiarr fetches it, so your Plex token stays on the NAS."),
+    S("ART_FROM_SOURCE", "bool", True, "appearance", "Album art from the matched release",
+      "Last resort: the cover of the release the album was matched to (iTunes, Deezer…)."),
 
     # ---------------------------------------------------------------- security
     S("AUTH_USERNAME", "str", "", "security", "Username", "Leave empty to turn the login off."),

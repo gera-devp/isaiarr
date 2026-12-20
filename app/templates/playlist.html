@@ -77,7 +77,7 @@
         <span class="no mono" aria-hidden="true"></span>
         <label class="ck"><input type="checkbox" name="keep" value="{{ s.id }}" checked aria-label="Keep {{ s.title }}"></label>
         <div class="song">
-          {{ cover(s, 's44') }}
+          <button type="button" class="coverplay" data-play="{{ s.id }}" data-title="{{ s.title }}" data-sub="{{ s.artist or '' }}" data-art="{{ s.cover }}" aria-label="Play {{ s.title }}">{{ cover(s, 's44') }}<span class="ov" aria-hidden="true">{{ icon('play') }}</span></button>
           <div class="txt">
             <div class="t1">{{ s.title }}</div>
             <div class="t2">{{ s.artist or '—' }}</div>

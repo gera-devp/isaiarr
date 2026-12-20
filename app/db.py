@@ -129,6 +129,9 @@ CREATE TABLE IF NOT EXISTS dupe_moves (
     orig_path TEXT, bin_path TEXT, size INTEGER, title TEXT,
     moved REAL, restored REAL, deleted REAL
 );
+CREATE TABLE IF NOT EXISTS art (               -- album art found for a folder (see art.py)
+    folder TEXT PRIMARY KEY, src TEXT, color TEXT, sig TEXT, w INTEGER, at REAL
+);
 CREATE TABLE IF NOT EXISTS track_check (        -- tracks whose title may be another song's (see trackcheck.py)
     path TEXT PRIMARY KEY, album_id INTEGER, folder TEXT, title TEXT, orig_name TEXT,
     file_dur REAL, src_dur REAL, src_title TEXT, reasons TEXT, severity INTEGER,
